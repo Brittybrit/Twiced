@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Word Pivot Master</title>
+    <style>
+        body { font-family: 'Segoe UI', system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; background-color: #f4f7f6; color: #333; }
+        .controls { background: #fff; padding: 20px; border-radius: 12px; shadow: 0 4px 12px rgba(0,0,0,0.08); margin-bottom: 2rem; position: sticky; top: 10px; z-index: 100; border: 1px solid #e0e0e0; }
+        .search-row { display: flex; gap: 10px; margin-bottom: 15px; }
+        input[type="text"] { flex-grow: 1; padding: 12px; border: 2px solid #ddd; border-radius: 8px; font-size: 1rem; }
+        button { padding: 12px 20px; background: #2c3e50; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #34495e; }
+        
+        /* Sections */
+        .section-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; color: #7f8c8d; margin: 20px 0 10px; font-weight: bold; }
+        .main-rhyme-block { background: #e8f4fd; border: 2px solid #3498db; padding: 15px; border-radius: 10px; margin-bottom: 20px; }
+        .synonym-card { background: white; margin-bottom: 1rem; border-radius: 10px; border: 1px solid #eee; overflow: hidden; transition: transform 0.2s; }
+        .syn-header { padding: 10px 20px; background: #fafafa; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #eee; }
+        .rhyme-grid { padding: 15px; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+        .rhyme-tag { background: #fff; border: 1px solid #dfe6e9; padding: 5px; border-radius: 6px; text-align: center; font-size: 0.85rem; cursor: pointer; }
+        .rhyme-tag:hover { background: #f1f2f6; }
+
+        /* Favorites Sidebar/Area */
+        #favorites { background: #fff; padding: 15px; border-radius: 10px; border: 1px dashed #bdc3c7; margin-top: 2rem; }
+        .fav-item { display: inline-block; background: #ffeaa7; padding: 5px 12px; border-radius: 20px; margin: 5px; font-size: 0.9rem; }
+        .delete-btn { margin-left: 8px; color: #d63031; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h1>Word Pivot Master</h1>
+    
+    <div class="controls">
+        <div class="search-row">
+            <input type="text" id="wordInput" placeholder="Enter word...">
+            <button onclick="runSearch()">Search</button>
+        </div>
+        <div style="font-size: 0.85rem;">
+            <label>Max Syllables:</label>
+            <select id="syllableFilter">
+                <option value="99">Any</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3+</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="mainRhymes"></div>
+    <div id="results"></div>
+
+    <div id="favorites">
+        <div class="section-label">Saved Words</div>
+        <div id="favList"></div>
+    </div>
+
+    <script>
+        // Load favorites on startup
+        let favs = JSON.parse(localStorage.getItem('myWordFavs')) || [];
+        renderFavs();
+
+        async function runSearch() {
+            const word = document.getElementById('wordInput').value.trim();
+            const sylLimit = parseInt(document.getElementById('syllableFilter').value);
+            if (!word) return;
+
+            // 1. Get Rhymes for the ORIGINAL word
+            const mainRhymeDiv = document.getElementById('mainRhymes');
+            mainRhymeDiv.innerHTML = `<div class="section-label">Direct Rhymes for "${word}"</div><div class="main-rhyme-block" id="direct-rhymes">Loading...</div>`;
+            
+            fetch(`https://api.datamuse.com/words?rel_rhy=${word}&md=s`)
+                .then(r => r.json())
+                .then(data => {
+                    const filtered = filterSyl(data, sylLimit);
+                    document.getElementById('direct-rhymes').innerHTML = formatRhymes(filtered);
+                });
+
+            // 2. Get Synonyms and their Rhymes
+            const resultsDiv = document.getElementById('results');
+            resultsDiv.innerHTML = `<div class="section-label">Synonyms & Their Rhymes</div>`;
+            
+            const synRes = await fetch(`https://api.datamuse.com/words?ml=${word}&max=12`);
+            const synonyms = await synRes.json();
+
+            for (const syn of synonyms) {
+                const card = document.createElement('div');
+                card.className = 'synonym-card';
+                card.innerHTML = `<div class="syn-header"><strong>${syn.word}</strong> <button onclick="saveWord('${syn.word}')" style="padding:4px 8px; font-size:0.7rem;">Save</button></div>
+                                  <div class="rhyme-grid" id="grid-${syn.word}">...</div>`;
+                resultsDiv.appendChild(card);
+
+                fetch(`https://api.datamuse.com/words?rel_rhy=${syn.word}&md=s`)
+                    .then(r => r.json())
+                    .then(rhymes => {
+                        const filtered = filterSyl(rhymes, sylLimit);
+                        document.getElementById(`grid-${syn.word}`).innerHTML = formatRhymes(filtered);
+                    });
+            }
+        }
+
+        function filterSyl(list, limit) {
+            if (limit === 99) return list;
+            if (limit === 3) return list.filter(r => r.numSyllables >= 3);
+            return list.filter(r => r.numSyllables === limit);
+        }
+
+        function formatRhymes(list) {
+            if (list.length === 0) return '<em>None</em>';
+            return list.slice(0, 10).map(r => `
+                <div class="rhyme-tag" onclick="saveWord('${r.word}')">
+                    ${r.word} <br><small style="color:#999">${r.numSyllables} syl</small>
+                </div>
+            `).join('');
+        }
+
+        function saveWord(w) {
+            if (!favs.includes(w)) {
+                favs.push(w);
+                localStorage.setItem('myWordFavs', JSON.stringify(favs));
+                renderFavs();
+            }
+        }
+
+        function removeFav(i) {
+            favs.splice(i, 1);
+            localStorage.setItem('myWordFavs', JSON.stringify(favs));
+            renderFavs();
+        }
+
+        function renderFavs() {
+            document.getElementById('favList').innerHTML = favs.map((w, i) => `
+                <span class="fav-item">${w} <span class="delete-btn" onclick="removeFav(${i})">×</span></span>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
